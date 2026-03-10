@@ -1,0 +1,9 @@
+# System files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.idea/
+
+# Database files (optioneel - verwijder deze regel als je de DB wil uploaden)
+# *.db

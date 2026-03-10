@@ -1,3 +1,42 @@
+<?php require_once '../config.php'; ?>
+<?php
+error_reporting(E_ALL);
+ini_set('display_errors', 1);
+$horloge_id = 2; // Uniek ID voor Omega Seamaster
+$bids = [];
+$hoogste_bod = 0;
+$error_message = '';
+$success_message = '';
+try {
+    $pdo = new PDO('sqlite:' . __DIR__ . '/../horloge_biedingen.db');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $stmt = $pdo->prepare("SELECT MAX(bedrag) as hoogste_bod FROM horloge_biedingen WHERE horloge_id = ?");
+    $stmt->execute([$horloge_id]);
+    $hoogste_bod = $stmt->fetchColumn() ?: 1000;
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bidAmount'])) {
+        if (!isLoggedIn()) {
+            $error_message = "Log in om te kunnen bieden.";
+        } else {
+            $bid = filter_input(INPUT_POST, 'bidAmount', FILTER_VALIDATE_FLOAT);
+            $min_bid = $hoogste_bod + 50;
+            if ($bid && $bid >= $min_bid) {
+                $insert = $pdo->prepare("INSERT INTO horloge_biedingen (horloge_id, user_id, bedrag, datum) VALUES (?, ?, ?, datetime('now'))");
+                $insert->execute([$horloge_id, $_SESSION['user_id'], $bid]);
+                $success_message = "Bod geplaatst!";
+                header("Location: " . $_SERVER['REQUEST_URI']);
+                exit;
+            } else {
+                $error_message = "Bied minimaal &euro;" . number_format($min_bid, 0, ',', '.');
+            }
+        }
+    }
+    $stmt = $pdo->prepare("SELECT b.bedrag, b.datum FROM horloge_biedingen b WHERE b.horloge_id = ? ORDER BY b.datum DESC LIMIT 5");
+    $stmt->execute([$horloge_id]);
+    $bids = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $error_message = "Databasefout: " . htmlspecialchars($e->getMessage());
+}
+?>
 <!DOCTYPE html>
 <html lang="nl">
 <head>
@@ -104,7 +143,17 @@
       position: relative;
       transition: color 0.3s ease;
     }
-    nav a::after {
+    nav a.logo, .logo {
+      /* Specifiek voor logo: geen underline, geen hoverkleur */
+      font-weight: 700;
+      margin-left: 0;
+      pointer-events: auto;
+      text-decoration: none;
+      position: static;
+      /* geen ::after, geen hoverkleur */
+    }
+    /* Link hover underline, maar niet voor logo */
+    nav a:not(.logo)::after {
       content: '';
       position: absolute;
       width: 0%;
@@ -114,16 +163,17 @@
       background-color: var(--accent-light);
       transition: width 0.3s ease;
     }
-    nav a:hover::after {
+    nav a:not(.logo):hover::after {
       width: 100%;
     }
-    body.dark nav a::after {
+    body.dark nav a:not(.logo)::after {
       background-color: var(--accent-dark);
     }
-    nav a:hover {
+    /* Hover kleur link, maar niet voor logo */
+    nav a:not(.logo):hover {
       color: var(--accent-light);
     }
-    body.dark nav a:hover {
+    body.dark nav a:not(.logo):hover {
       color: var(--accent-dark);
     }
     #theme-toggle {
@@ -374,6 +424,21 @@
         .watch-specs-table th, .watch-specs-table td { padding: 0.5rem; }
     }
 
+    .btn-discover-more {
+      font-size: 1.3rem;
+      font-weight: bold;
+      color: var(--accent-color) !important;
+      background: none;
+      border: none;
+      text-decoration: underline;
+      padding: 0.5rem 0;
+      transition: color 0.3s ease;
+    }
+    .btn-discover-more:hover {
+      color: var(--accent-hover) !important;
+      text-decoration: underline;
+    }
+
   </style>
 </head>
 <body>
@@ -384,11 +449,11 @@
       <span class="hamburger"></span>
     </button>
     <nav class="nav-links-container">
-      <a href="../Rest/index.html">Home</a>
-      <a href="../Rest/categorieën.html">Categorieën</a>
-      <a href="horloges.html">Horloges</a>
-      <a href="../jachten/jachten.html">Jachten</a>
-      <a href="../Rest/cart.html">Account</a>
+      <a href="../Rest/index.php">Home</a>
+      <a href="../Rest/categorieen.php">Categorieën</a>
+      <a href="horloges.php">Horloges</a>
+      <a href="../jachten/jachten.php">Jachten</a>
+      <a href="../dashboard.php">Account</a>
       <button id="theme-toggle" aria-label="Toggle dark mode">🌙</button>
     </nav>
   </header>
@@ -462,12 +527,41 @@
           </tbody>
         </table>
 
-        <p class="watch-price">€ 7.800,-</p>
-        <a href="../Rest/cart.html" class="btn-add-to-cart-detail">Toevoegen aan winkelwagen</a>
+        <p class="watch-price"><strong>&euro; 4.800,-</strong></p>
+        <a href="../dashboard.php" class="btn-add-to-cart-detail">Toevoegen aan winkelwagen</a>
       </div>
     </div>
   </div>
 </main>
+
+<section class="bid-section" style="max-width:500px;margin:2rem auto;background:var(--card-bg);padding:2rem;border-radius:12px;">
+  <h3 style="font-family:'Didot',serif;font-size:2rem;">Bieden</h3>
+  <p>Hoogste bod: <strong>&euro;<?= number_format($hoogste_bod, 0, ',', '.') ?></strong></p>
+  <?php if ($error_message): ?><div class="alert alert-danger"><?= $error_message ?></div><?php endif; ?>
+  <?php if ($success_message): ?><div class="alert alert-success"><?= $success_message ?></div><?php endif; ?>
+  <?php if (isLoggedIn()): ?>
+    <form method="post" style="margin-bottom:1.5rem;">
+      <div class="mb-3">
+        <label for="bidAmount" class="form-label">Uw bod (minimaal &euro;<?= number_format($hoogste_bod+50, 0, ',', '.') ?>):</label>
+        <input type="number" step="50" min="<?= $hoogste_bod+50 ?>" class="form-control" id="bidAmount" name="bidAmount" required />
+      </div>
+      <button type="submit" class="btn btn-primary">Bied nu</button>
+    </form>
+  <?php else: ?>
+    <p class="text-muted">Log in om te kunnen bieden.</p>
+  <?php endif; ?>
+  <?php if ($bids): ?>
+    <h5>Laatste biedingen</h5>
+    <ul class="list-group">
+      <?php foreach ($bids as $bid): ?>
+        <li class="list-group-item d-flex justify-content-between align-items-center" style="background:var(--card-bg);color:var(--text-color);">
+          <span>&euro;<?= number_format($bid['bedrag'], 0, ',', '.') ?></span>
+          <span style="font-size:0.9em;opacity:0.7;"><?= date('d-m-Y H:i', strtotime($bid['datum'])) ?></span>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+</section>
 
 <footer>
   &copy; 2025 The Vault — Alle rechten voorbehouden.
